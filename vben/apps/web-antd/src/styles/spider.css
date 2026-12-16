@@ -1,0 +1,215 @@
+/**
+ * WebSpider 平台主题变量：深色为默认，浅色自动适配（html 上的 .dark class 由 vben 偏好设置控制）。
+ * 页面中禁止再写死 #0f172a / rgb(15 23 42) 之类的颜色，统一用 var(--sp-*)。
+ */
+:root {
+  --sp-bg: #f1f5f9;
+  --sp-bg-gradient: radial-gradient(circle at 12% 0%, rgb(224 231 255 / 90%), transparent 42%),
+    radial-gradient(circle at 88% 10%, rgb(219 234 254 / 85%), transparent 40%), #f1f5f9;
+  --sp-surface: #ffffff;
+  --sp-surface-2: #f8fafc;
+  --sp-surface-3: #eef2ff;
+  --sp-border: rgb(15 23 42 / 10%);
+  --sp-border-strong: rgb(15 23 42 / 18%);
+  --sp-text: #0f172a;
+  --sp-text-2: #334155;
+  --sp-muted: #64748b;
+  --sp-muted-2: #94a3b8;
+  --sp-accent: #6d28d9;
+  --sp-accent-2: #2563eb;
+  --sp-accent-soft: rgb(109 40 217 / 8%);
+  --sp-shadow: 0 12px 32px rgb(15 23 42 / 8%);
+  --sp-shadow-strong: 0 20px 48px rgb(15 23 42 / 12%);
+  --sp-hero-bg: radial-gradient(circle at 12% 20%, rgb(199 210 254 / 85%), transparent 46%),
+    radial-gradient(circle at 88% 80%, rgb(191 219 254 / 70%), transparent 48%),
+    linear-gradient(120deg, #ffffff, #eef2ff);
+  --sp-hero-border: rgb(109 40 217 / 18%);
+  --sp-chip-bg: rgb(255 255 255 / 78%);
+  --sp-chip-border: rgb(15 23 42 / 12%);
+  --sp-code-bg: #0f172a;
+  --sp-code-text: #e2e8f0;
+  --sp-web-bg-1: rgb(224 231 255 / 95%);
+  --sp-web-bg-2: #ffffff;
+  --sp-web-line: rgb(79 70 229 / 18%);
+  --sp-console-bg: #f8fafc;
+  --sp-console-border: rgb(15 23 42 / 8%);
+  --sp-node-bg: #ffffff;
+  --sp-canvas-bg: #f8fafc;
+  --sp-canvas-grid: rgb(15 23 42 / 6%);
+  --sp-status-idle: #94a3b8;
+  --sp-status-running: #2563eb;
+  --sp-status-success: #059669;
+  --sp-status-error: #dc2626;
+  --sp-status-pending: #d97706;
+  --sp-scene-bg: #f4f8ff;
+  --sp-scene-cyan: #0b8db6;
+  --sp-scene-violet: #7956d8;
+  --sp-scene-border: rgb(50 105 155 / 16%);
+  --sp-scene-highlight: rgb(255 255 255 / 90%);
+  --sp-scene-glass: rgb(255 255 255 / 88%);
+  --sp-scene-node-hover: rgb(255 255 255 / 98%);
+  --sp-scene-shadow: rgb(30 80 130 / 7%);
+  --sp-scene-vignette: rgb(229 239 252 / 38%);
+}
+
+html.dark {
+  --sp-bg: #080e1a;
+  --sp-bg-gradient: radial-gradient(circle at 12% 0%, rgb(67 56 202 / 22%), transparent 42%),
+    radial-gradient(circle at 88% 10%, rgb(30 64 175 / 18%), transparent 40%), #0b1020;
+  --sp-surface: #111c2e;
+  --sp-surface-2: #0e1728;
+  --sp-surface-3: #19263d;
+  --sp-border: rgb(143 174 217 / 12%);
+  --sp-border-strong: rgb(113 173 243 / 30%);
+  --sp-text: #e8f0fc;
+  --sp-text-2: #bdcce1;
+  --sp-muted: #8da2bd;
+  --sp-muted-2: #6f85a3;
+  --sp-accent: #a78bfa;
+  --sp-accent-2: #38bdf8;
+  --sp-accent-soft: rgb(129 140 248 / 14%);
+  --sp-shadow: 0 18px 44px rgb(2 6 23 / 45%);
+  --sp-shadow-strong: 0 24px 60px rgb(2 6 23 / 55%);
+  --sp-hero-bg: radial-gradient(ellipse at 8% 0%, rgb(99 102 241 / 17%), transparent 50%),
+    radial-gradient(ellipse at 95% 100%, rgb(34 211 238 / 8%), transparent 45%),
+    linear-gradient(115deg, #121e34, #0d1829);
+  --sp-hero-border: rgb(137 169 240 / 18%);
+  --sp-chip-bg: rgb(15 23 42 / 55%);
+  --sp-chip-border: rgb(71 85 105 / 45%);
+  --sp-code-bg: #020617;
+  --sp-code-text: #cbd5e1;
+  --sp-web-bg-1: rgb(49 46 129 / 45%);
+  --sp-web-bg-2: rgb(2 6 23 / 92%);
+  --sp-web-line: rgb(129 140 248 / 12%);
+  --sp-console-bg: rgb(2 6 23 / 96%);
+  --sp-console-border: rgb(71 85 105 / 40%);
+  --sp-node-bg: rgb(15 23 42 / 94%);
+  --sp-canvas-bg: #0b1020;
+  --sp-canvas-grid: rgb(51 65 85 / 22%);
+  --sp-status-idle: #94a3b8;
+  --sp-status-running: #38bdf8;
+  --sp-status-success: #34d399;
+  --sp-status-error: #f87171;
+  --sp-status-pending: #fbbf24;
+  --sp-scene-bg: #070e1e;
+  --sp-scene-cyan: #48dffc;
+  --sp-scene-violet: #9c7bff;
+  --sp-scene-border: rgb(103 173 229 / 19%);
+  --sp-scene-highlight: rgb(166 222 255 / 9%);
+  --sp-scene-glass: rgb(12 27 47 / 85%);
+  --sp-scene-node-hover: rgb(18 38 62 / 97%);
+  --sp-scene-shadow: rgb(0 0 0 / 20%);
+  --sp-scene-vignette: rgb(3 8 20 / 58%);
+}
+
+body {
+  background: var(--sp-bg);
+}
+
+/* 通用页面容器：所有 spider 页面根节点都加 .spider-page */
+.spider-page {
+  color: var(--sp-text);
+}
+
+.spider-page .sp-section {
+  padding: 16px 18px;
+  background: var(--sp-surface);
+  border: 1px solid var(--sp-border);
+  border-radius: 16px;
+  box-shadow: var(--sp-shadow);
+}
+
+.spider-page .sp-muted {
+  color: var(--sp-muted);
+}
+
+.spider-page .sp-title {
+  color: var(--sp-text);
+  font-weight: 600;
+}
+
+/* 深色下保留原有玻璃质感，浅色下用干净白卡 */
+html:not(.dark) .spider-page .ant-card {
+  background: var(--sp-surface);
+  border-color: var(--sp-border);
+  color: var(--sp-text);
+}
+
+html:not(.dark) .spider-page .ant-table {
+  background: transparent;
+  color: var(--sp-text);
+}
+
+html:not(.dark) .spider-page .ant-table-thead > tr > th {
+  background: var(--sp-surface-2);
+  color: var(--sp-text-2);
+  border-color: var(--sp-border);
+}
+
+html:not(.dark) .spider-page .ant-table-tbody > tr > td {
+  border-color: var(--sp-border);
+}
+
+html:not(.dark) .spider-page .ant-table-tbody > tr:hover > td {
+  background: var(--sp-surface-3);
+}
+
+html:not(.dark) .spider-page .ant-tag {
+  border-color: transparent;
+}
+
+html:not(.dark) .spider-page .ant-input,
+html:not(.dark) .spider-page .ant-input-affix-wrapper,
+html:not(.dark) .spider-page .ant-select-selector {
+  background: var(--sp-surface-2);
+  border-color: var(--sp-border);
+  color: var(--sp-text);
+}
+
+html:not(.dark) .spider-page .ant-btn-default {
+  background: var(--sp-surface-2);
+  border-color: var(--sp-border);
+  color: var(--sp-text);
+}
+
+html:not(.dark) .spider-page .ant-drawer-content,
+html:not(.dark) .spider-page .ant-modal-content {
+  background: var(--sp-surface);
+  color: var(--sp-text);
+}
+
+html:not(.dark) .spider-page pre,
+html:not(.dark) .spider-page code {
+  color: var(--sp-text-2);
+}
+
+/* Keep Ant surfaces at the same luminance as the custom dark workspace. */
+html.dark .spider-page .ant-card,
+html.dark .spider-page .ant-table,
+html.dark .spider-page .ant-modal-content,
+html.dark .spider-page .ant-drawer-content {
+  color: var(--sp-text);
+  background: var(--sp-surface);
+  border-color: var(--sp-border);
+}
+
+html.dark .spider-page .ant-card-head,
+html.dark .spider-page .ant-table-thead > tr > th {
+  color: var(--sp-text-2);
+  background: var(--sp-surface-2);
+  border-color: var(--sp-border);
+}
+
+html.dark .spider-page .ant-input,
+html.dark .spider-page .ant-input-affix-wrapper,
+html.dark .spider-page .ant-input-number,
+html.dark .spider-page .ant-select-selector,
+html.dark .spider-page .ant-btn-default {
+  color: var(--sp-text-2);
+  background: var(--sp-surface-2);
+  border-color: var(--sp-border);
+}
+
+html.dark .spider-page .ant-input::placeholder { color: var(--sp-muted-2); }
+html.dark .spider-page .ant-table-tbody > tr > td { border-color: var(--sp-border); }
+html.dark .spider-page .ant-table-tbody > tr:hover > td { background: var(--sp-surface-3); }

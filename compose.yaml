@@ -1,0 +1,155 @@
+name: zhuzhuxia
+
+x-backend: &backend
+  image: zhuzhuxia-backend:local
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+    args:
+      INSTALL_PLAYWRIGHT: ${INSTALL_PLAYWRIGHT:-true}
+  init: true
+  restart: unless-stopped
+  environment:
+    SPIDER_ENV: production
+    SPIDER_DATA_DIR: /data
+    SPIDER_SECRET_KEY: ${SPIDER_SECRET_KEY:?请先复制 .env.example 为 .env 并设置固定密钥}
+    SPIDER_CRED_KEY: ${SPIDER_CRED_KEY:-}
+    SPIDER_ADMIN_USER: ${SPIDER_ADMIN_USER:-admin}
+    SPIDER_ADMIN_PASSWORD: ${SPIDER_ADMIN_PASSWORD:?请在 .env 中设置管理员初始密码}
+    SPIDER_ALLOW_SIGNUP: ${SPIDER_ALLOW_SIGNUP:-0}
+    SPIDER_DEMO: ${SPIDER_DEMO:-0}
+    SPIDER_PLAYWRIGHT: ${SPIDER_PLAYWRIGHT:-1}
+    SPIDER_OCR: ${SPIDER_OCR:-auto}
+    SPIDER_SSRF_ALLOW_HOSTS: ${SPIDER_SSRF_ALLOW_HOSTS:-}
+    SPIDER_SSRF_BLOCK_PRIVATE: ${SPIDER_SSRF_BLOCK_PRIVATE:-1}
+    SPIDER_WORKER_CONCURRENCY: ${SPIDER_WORKER_CONCURRENCY:-2}
+    SPIDER_GEOIP_DB: ${SPIDER_GEOIP_DB:-/data/geoip/GeoLite2-City.mmdb}
+    # 数据库：sqlite（默认）/ mysql / postgres
+    SPIDER_DB_BACKEND: ${SPIDER_DB_BACKEND:-sqlite}
+    SPIDER_DB_URL: ${SPIDER_DB_URL:-}
+    SPIDER_DB_HOST: ${SPIDER_DB_HOST:-}
+    SPIDER_DB_PORT: ${SPIDER_DB_PORT:-}
+    SPIDER_DB_USER: ${SPIDER_DB_USER:-zhuzhuxia}
+    SPIDER_DB_PASSWORD: ${SPIDER_DB_PASSWORD:-zhuzhuxia}
+    SPIDER_DB_NAME: ${SPIDER_DB_NAME:-zhuzhuxia}
+  cap_add:
+    - SYS_ADMIN
+  security_opt:
+    - seccomp:unconfined
+  volumes:
+    - spider-data:/data
+    # 本地 GeoIP City 数据库目录（只读）；放入 GeoLite2-City.mmdb 后地理大屏即可定位
+    - ./geoip:/data/geoip:ro
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  api:
+    <<: *backend
+    depends_on:
+      # 仅在启用 mysql / postgres profile 时生效；未启用时自动忽略
+      mysql:
+        condition: service_healthy
+        required: false
+      postgres:
+        condition: service_healthy
+        required: false
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      start_period: 30s
+      retries: 5
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.tasks.worker"]
+    shm_size: 1gb
+    stop_grace_period: 120s
+    depends_on:
+      api:
+        condition: service_healthy
+
+  scheduler:
+    <<: *backend
+    command: ["python", "-m", "app.tasks.scheduler"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-5666}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  mysql:
+    image: mysql:8.4
+    profiles: ["mysql"]
+    restart: unless-stopped
+    command:
+      - "--character-set-server=utf8mb4"
+      - "--collation-server=utf8mb4_unicode_ci"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${SPIDER_DB_ROOT_PASSWORD:-zhuzhuxia-root}
+      MYSQL_DATABASE: ${SPIDER_DB_NAME:-zhuzhuxia}
+      MYSQL_USER: ${SPIDER_DB_USER:-zhuzhuxia}
+      MYSQL_PASSWORD: ${SPIDER_DB_PASSWORD:-zhuzhuxia}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${SPIDER_DB_NAME:-zhuzhuxia}
+      POSTGRES_USER: ${SPIDER_DB_USER:-zhuzhuxia}
+      POSTGRES_PASSWORD: ${SPIDER_DB_PASSWORD:-zhuzhuxia}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  spider-data:
+  mysql-data:
+  postgres-data:

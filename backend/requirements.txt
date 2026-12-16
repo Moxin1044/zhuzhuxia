@@ -1,0 +1,42 @@
+# 核心
+fastapi>=0.115
+uvicorn[standard]>=0.30
+sqlalchemy>=2.0
+pydantic>=2.9
+pydantic-settings>=2.4
+python-multipart>=0.0.9
+
+# HTTP / 解析
+httpx>=0.27
+httpcore>=1.0,<2
+geoip2>=4.8,<6
+beautifulsoup4>=4.12
+lxml>=5.2
+tldextract>=5.1
+
+# 认证 / 加密
+PyJWT>=2.9
+cryptography>=43.0
+
+# 调度 / 数据
+croniter>=2.0
+openpyxl>=3.1
+tzdata>=2024.1
+psutil>=6.0
+
+# 数据库驱动（SQLite 使用 Python 标准库，无需额外驱动）
+PyMySQL>=1.1
+psycopg[binary]>=3.2
+
+# 可选：浏览器引擎（安装后还需 python -m playwright install chromium）
+# playwright>=1.47
+
+# 可选：OCR（二选一或都装）
+# ddddocr>=1.5
+# pyocrcaptcha>=0.1
+
+curl_cffi>=0.7
+
+# 存储上传（FTP 用标准库；SFTP 用 paramiko；SMB 用 smbclient）
+paramiko>=3.4
+smbprotocol>=1.17

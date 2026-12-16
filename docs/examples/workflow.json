@@ -1,0 +1,19 @@
+{
+  "name": "页面标题采集",
+  "note": "API 示例：请使用已获授权的目标 URL",
+  "graph": {
+    "nodes": [
+      {"id": "start", "type": "flow.start", "config": {"url": "{{params.url}}"}},
+      {"id": "fetch", "type": "http.request", "config": {"method": "GET", "url": "{{input.url}}"}},
+      {"id": "extract", "type": "extract.fields", "config": {"fields": [{"name": "title", "selector": "h1", "kind": "css"}]}},
+      {"id": "store", "type": "data.store", "config": {"policy": {"unique_fields": ["_url"]}}},
+      {"id": "end", "type": "flow.end", "config": {}}
+    ],
+    "edges": [
+      {"id": "e1", "source": "start", "target": "fetch", "sourceHandle": "success"},
+      {"id": "e2", "source": "fetch", "target": "extract", "sourceHandle": "success"},
+      {"id": "e3", "source": "extract", "target": "store", "sourceHandle": "success"},
+      {"id": "e4", "source": "store", "target": "end", "sourceHandle": "success"}
+    ]
+  }
+}

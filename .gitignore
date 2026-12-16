@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# 运行数据（数据库 / 导出 / 截图）一律不入库，只保留插件示例
+backend/var/*
+# 本地 mock_webhook 记录的调用内容
+backend/webhook_calls.jsonl
+!backend/var/plugins
+backend/var/plugins/*
+!backend/var/plugins/example_api_plugin.py
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+
+logs/
+*.log
+
+# Node / Vben
+node_modules/
+dist/
+.vite/
+vben/.turbo/
+vben/apps/*/dist/
+
+# 本地脚本一律不进仓库（避免在仓库里暴露具体监控任务）
+backend/scripts/*
+
+# 本地
+screenshots/
+*.local
+.env.local
+/.env
+
+# 本地 GeoIP 数据库（版权库文件不入库，仅保留目录）
+geoip/*.mmdb
+geoip/*.mmdb.gz
+geoip/*.dat

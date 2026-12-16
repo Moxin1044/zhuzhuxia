@@ -1,0 +1,45 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: python -m pip install -r backend/requirements.txt
+      - run: python -m unittest discover -s tests
+        working-directory: backend
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.16.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.18.0'
+          cache: pnpm
+          cache-dependency-path: vben/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: vben
+      - run: node scripts/test-edge-router.mjs
+      - run: pnpm --filter @vben/web-antd typecheck
+        working-directory: vben
+      - run: pnpm exec vitest run packages/effects/request/src/request-client/request-client.test.ts apps/web-antd/src/api/core/auth.test.ts apps/web-antd/src/views/spider/workflow/node-drag.test.ts apps/web-antd/src/views/spider/workflow/selection-layout.test.ts
+        working-directory: vben
+      - run: pnpm --filter @vben/web-antd build
+        working-directory: vben
