@@ -49,6 +49,23 @@ export const NODE_CATALOG: NodeSpec[] = [
     },
   },
   {
+    type: 'http.detail', label: '详情页补全', category: '采集', color: '#3b82f6', icon: '📰',
+    description: '逐条访问当前记录的详情页，提取正文等字段并合并到记录',
+    outputs: ['success'],
+    configSchema: {
+      url_template: { type: 'string', title: '详情 URL 模板', placeholder: '{{record.url}}' },
+      url_field: { type: 'string', title: '链接字段', default: 'url' },
+      mode: { type: 'string', title: '解析模式', enum: ['html', 'json'], default: 'html' },
+      fields: { type: 'array', title: '详情字段规则' },
+      headers: { type: 'object', title: '请求头' },
+      method: { type: 'string', title: '方法', enum: ['GET', 'POST'], default: 'GET' },
+      timeout: { type: 'number', title: '单条超时(秒)', default: 20 },
+      limit: { type: 'number', title: '最多补全条数', default: 100 },
+      delay_ms: { type: 'number', title: '请求间隔(毫秒)', default: 100 },
+      overwrite: { type: 'boolean', title: '覆盖已有字段', default: false },
+    },
+  },
+  {
     type: 'api.request', label: 'API 采集', category: '采集', color: '#0ea5e9', icon: '🔌',
     description: '配置方法/参数/JSON 路径，适合公开或已授权接口', outputs: ['success', 'error'],
     configSchema: {

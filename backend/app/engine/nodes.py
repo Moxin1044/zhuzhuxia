@@ -275,6 +275,101 @@ def n_http_request(n: dict, rt: Runtime) -> dict:
 
 
 @node(
+    "http.detail",
+    "详情页补全",
+    "采集",
+    "对当前记录逐条访问详情页并提取字段合并到记录中（适合列表页只有标题、需要正文的场景）",
+    outputs=["success"],
+    icon="mdi:page-search",
+    color="#3b82f6",
+    config_schema={
+        "url_template": {"type": "string", "title": "详情 URL 模板", "placeholder": "{{record.url}}"},
+        "url_field": {"type": "string", "title": "链接字段", "default": "url"},
+        "mode": {"type": "string", "title": "解析模式", "enum": ["html", "json"], "default": "html"},
+        "fields": {"type": "array", "title": "详情字段规则", "description": "html 模式用 name/selector/attr；json 模式用 name/path"},
+        "headers": {"type": "object", "title": "请求头"},
+        "method": {"type": "string", "title": "方法", "enum": ["GET", "POST"], "default": "GET"},
+        "timeout": {"type": "number", "title": "单条超时(秒)", "default": 20},
+        "limit": {"type": "number", "title": "最多补全条数", "default": 100},
+        "delay_ms": {"type": "number", "title": "请求间隔(毫秒)", "default": 100},
+        "overwrite": {"type": "boolean", "title": "覆盖已有字段", "default": False},
+    },
+)
+def n_http_detail(n: dict, rt: Runtime) -> dict:
+    cfg = cfg_of(n)
+    url_tpl = str(cfg.get("url_template") or "{{record.url}}")
+    url_field = str(cfg.get("url_field") or "url")
+    method = str(resolve(cfg.get("method") or "GET", rt)).upper()
+    mode = str(cfg.get("mode") or "html").strip().lower()
+    fields = resolve(cfg.get("fields") or [], rt) or []
+    headers = resolve(cfg.get("headers") or {}, rt) or {}
+    timeout = float(resolve(cfg.get("timeout") or 20, rt))
+    limit = int(resolve(cfg.get("limit") or 100, rt))
+    delay_ms = max(0, int(resolve(cfg.get("delay_ms") or 0, rt)))
+    overwrite = bool(cfg.get("overwrite"))
+    items = [it for it in (rt.ctx.items or []) if isinstance(it, dict)]
+    todo = items[:limit] if limit > 0 else items
+    ok = failed = skipped = 0
+    for item in todo:
+        rt.record = item
+        url = str(resolve(url_tpl, rt) or item.get(url_field) or "").strip()
+        if not url:
+            skipped += 1
+            continue
+        try:
+            res = rt.http.request(method, url, headers=headers, timeout=timeout)
+        except Exception as exc:
+            failed += 1
+            rt.ctx.emit(f"详情抓取异常 {url}: {exc}", level="warn", node_id=n.get("id"))
+            continue
+        if res.error or res.status >= 400:
+            failed += 1
+            rt.ctx.emit(f"详情抓取失败 {url}: {res.error or ('HTTP ' + str(res.status))}", level="warn", node_id=n.get("id"))
+            continue
+        extracted: dict[str, Any] = {}
+        try:
+            if mode == "json":
+                payload = res.json_data if res.json_data is not None else json.loads(res.text or "null")
+                if fields:
+                    for f in fields:
+                        name = f.get("name") or f.get("field")
+                        if not name:
+                            continue
+                        path = f.get("path") or f.get("selector") or name
+                        val = json_get(payload, str(path), None)
+                        if (val is None or val == "") and "default" in f:
+                            val = f.get("default")
+                        extracted[name] = val if val is not None else ""
+                elif isinstance(payload, dict):
+                    extracted = payload
+            else:
+                extracted = _extract_fields(res.text or "", fields, base_url=res.final_url or url)
+        except Exception as exc:
+            failed += 1
+            rt.ctx.emit(f"详情解析失败 {url}: {exc}", level="warn", node_id=n.get("id"))
+            continue
+        if not extracted or all(v in ("", None, []) for v in extracted.values()):
+            failed += 1
+            continue
+        for key, value in extracted.items():
+            if overwrite or key not in item or item.get(key) in ("", None):
+                item[key] = value
+        ok += 1
+        if delay_ms:
+            time.sleep(delay_ms / 1000.0)
+    rt.ctx.emit(
+        f"详情补全：成功 {ok}，失败 {failed}，跳过 {skipped}",
+        node_id=n.get("id"),
+        data={"fetched": ok, "failed": failed, "skipped": skipped, "total": len(items)},
+    )
+    return {
+        "status": "success",
+        "message": f"补全 {ok}/{len(items)} 条",
+        "output": {"fetched": ok, "failed": failed, "skipped": skipped, "total": len(items)},
+    }
+
+
+@node(
     "api.request",
     "API 采集",
     "采集",
@@ -1881,10 +1976,10 @@ def n_inbox(n: dict, rt: Runtime) -> dict:
     title = resolve(str(cfg.get("title") or "采集任务通知"), rt)
     body_tpl = str(cfg.get("body") or "")
     if body_tpl:
-        body = resolve(body_tpl, rt)
+        body_default = resolve(body_tpl, rt)
     else:
         stats = rt.ctx.snapshot_stats()
-        body = "\n".join(f"{k}: {v}" for k, v in stats.items() if not isinstance(v, (dict, list)))
+        body_default = "\n".join(f"{k}: {v}" for k, v in stats.items() if not isinstance(v, (dict, list)))
     link = resolve(str(cfg.get("link") or ""), rt)
     level = str(cfg.get("level") or "info")
     source = str(cfg.get("source") or "workflow")
@@ -1906,6 +2001,7 @@ def n_inbox(n: dict, rt: Runtime) -> dict:
             rt.record = item
             it_title = resolve(str(cfg.get("item_title") or "{{record.title}}"), rt)
             it_link = resolve(str(cfg.get("item_link") or "{{record.url}}"), rt)
+            item_body = resolve(body_tpl, rt) if body_tpl else body_default
             # 标题带上项目名，收件箱里才看得出是哪个任务推的
             if project_name and project_name not in it_title:
                 it_title = f"{project_name} · {it_title}"
@@ -1913,7 +2009,7 @@ def n_inbox(n: dict, rt: Runtime) -> dict:
                 rt.ctx.db,
                 tenant_id=rt.ctx.run.tenant_id,
                 title=it_title or f"{title} #{idx + 1}",
-                body=body,
+                body=item_body,
                 link=it_link,
                 level=level,
                 source=source,
@@ -1928,7 +2024,7 @@ def n_inbox(n: dict, rt: Runtime) -> dict:
             rt.ctx.db,
             tenant_id=rt.ctx.run.tenant_id,
             title=title,
-            body=body,
+            body=body_default,
             link=link,
             level=level,
             source=source,
