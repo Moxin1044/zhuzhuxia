@@ -6,6 +6,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Callable
 
 from .pagination import build_page_url, content_hash, detect_pagination
@@ -78,6 +79,13 @@ def node(
 
 def cfg_of(n: dict[str, Any]) -> dict[str, Any]:
     return n.get("config") or n.get("data") or {}
+
+
+def _safe_upload_name(name: str, *, max_len: int = 160) -> str:
+    """清理文件名/路径段中的非法字符，避免 SMB/FTP 上传失败或路径注入。"""
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(name or ""))
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+    return (cleaned[:max_len] or "unnamed")
 
 
 def _extract_fields(html: str, fields: list[dict], *, base_url: str = "", scope: Any = None) -> dict[str, Any]:
@@ -339,6 +347,8 @@ def n_http_detail(n: dict, rt: Runtime) -> dict:
                         val = json_get(payload, str(path), None)
                         if (val is None or val == "") and "default" in f:
                             val = f.get("default")
+                        if isinstance(val, list) and f.get("join") is not None:
+                            val = str(f.get("join")).join(str(x) for x in val if x is not None)
                         extracted[name] = val if val is not None else ""
                 elif isinstance(payload, dict):
                     extracted = payload
@@ -835,6 +845,174 @@ def n_paginate(n: dict, rt: Runtime) -> dict:
 # --------------------------------------------------------------------------- #
 # 数据处理
 # --------------------------------------------------------------------------- #
+@node(
+    "data.split",
+    "拆分文本条目",
+    "数据",
+    "从参数或文本中按正则提取多个值（如批量 URL），生成记录列表",
+    outputs=["success", "empty"],
+    icon="mdi:format-list-checks",
+    color="#14b8a6",
+    config_schema={
+        "source": {"type": "string", "title": "文本模板", "placeholder": "{{params.urls}}"},
+        "field": {"type": "string", "title": "写入字段", "default": "url"},
+        "pattern": {"type": "string", "title": "匹配正则", "default": r"https?://[^\s,，;；]+"},
+        "copy_to": {"type": "array", "title": "复制到其它字段", "description": "可选，如 [\"id\"]，便于后续用 clean 正则派生"},
+        "limit": {"type": "number", "title": "最多条数", "default": 500},
+    },
+)
+def n_data_split(n: dict, rt: Runtime) -> dict:
+    cfg = cfg_of(n)
+    raw = resolve(str(cfg.get("source") or "{{params.urls}}"), rt)
+    if isinstance(raw, (dict, list)):
+        raw = json.dumps(raw, ensure_ascii=False)
+    raw = str(raw or "")
+    field = str(cfg.get("field") or "url")
+    pattern = str(cfg.get("pattern") or r"https?://[^\s,，;；]+")
+    copy_to = resolve(cfg.get("copy_to") or [], rt) or []
+    limit = int(resolve(cfg.get("limit") or 500, rt))
+    try:
+        matched = [m.group(0) for m in re.finditer(pattern, raw)]
+    except re.error as exc:
+        raise ValueError(f"拆分正则不合法: {exc}") from exc
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for value in matched:
+        value = value.strip().strip("\"'<>")
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        item: dict[str, Any] = {field: value}
+        for key in copy_to if isinstance(copy_to, list) else []:
+            if isinstance(key, str) and key and key != field:
+                item[key] = value
+        items.append(item)
+        if limit > 0 and len(items) >= limit:
+            break
+    if not items:
+        return {"status": "empty", "message": "没有匹配到条目", "output": {"count": 0}}
+    rt.ctx.items = items
+    rt.ctx.state["items"] = items
+    rt.vars["last_items"] = items
+    rt.ctx.emit(f"拆分出 {len(items)} 条", node_id=n.get("id"))
+    return {"status": "success", "output": {"count": len(items), "sample": items[:3]}}
+
+
+@node(
+    "data.regex_list",
+    "正则提取列表",
+    "数据",
+    "从记录的文本字段中提取所有匹配（例如正文中的图片/视频 URL）写入列表字段",
+    outputs=["success"],
+    icon="mdi:format-list-group",
+    color="#14b8a6",
+    config_schema={
+        "source_field": {"type": "string", "title": "源字段", "default": "content_html"},
+        "pattern": {"type": "string", "title": "提取正则", "default": r"https?://[^\s\"'<>]+\.(?:jpe?g|png|gif|webp|bmp|mp4|mov|webm|m3u8)(?:\?[^\s\"'<>]*)?"},
+        "target_field": {"type": "string", "title": "写入字段", "default": "media_urls"},
+        "limit": {"type": "number", "title": "单条最多匹配数", "default": 500},
+    },
+)
+def n_data_regex_list(n: dict, rt: Runtime) -> dict:
+    from html import unescape
+
+    cfg = cfg_of(n)
+    source_field = str(cfg.get("source_field") or "content_html")
+    pattern = str(cfg.get("pattern") or r"https?://[^\s\"'<>]+\.(?:jpe?g|png|gif|webp|bmp|mp4|mov|webm|m3u8)")
+    target_field = str(cfg.get("target_field") or "media_urls")
+    limit = int(resolve(cfg.get("limit") or 500, rt))
+    try:
+        regex = re.compile(pattern, re.I)
+    except re.error as exc:
+        raise ValueError(f"提取正则不合法: {exc}") from exc
+    total = 0
+    for item in rt.ctx.items or []:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get(source_field) or "")
+        values: list[str] = []
+        seen: set[str] = set()
+        for match in regex.finditer(text):
+            value = unescape(match.group(0)).strip().rstrip(".,);")
+            if not value or value in seen:
+                continue
+            seen.add(value)
+            values.append(value)
+            if limit > 0 and len(values) >= limit:
+                break
+        item[target_field] = values
+        total += len(values)
+    rt.ctx.emit(f"提取到 {total} 个列表项（{source_field} → {target_field}）", node_id=n.get("id"))
+    return {"status": "success", "output": {"count": total}}
+
+
+@node(
+    "data.expand",
+    "展开列表",
+    "数据",
+    "把记录中的列表/多值字段展开成多条记录，复制其余字段（如把每篇文章的多张图片拆成媒体记录）",
+    outputs=["success", "empty"],
+    icon="mdi:unfold-more-horizontal",
+    color="#14b8a6",
+    config_schema={
+        "fields": {"type": "array", "title": "展开字段", "default": ["media_urls"]},
+        "target_field": {"type": "string", "title": "写入字段", "default": "url"},
+        "keep_fields": {"type": "array", "title": "保留字段（可选）", "description": "只保留这些字段到展开后的记录，减少内存；留空则复制全部字段"},
+        "split_pattern": {"type": "string", "title": "字符串拆分正则（可选）"},
+        "filter_pattern": {"type": "string", "title": "值过滤正则（可选）"},
+        "limit": {"type": "number", "title": "最多展开条数", "default": 2000},
+    },
+)
+def n_data_expand(n: dict, rt: Runtime) -> dict:
+    cfg = cfg_of(n)
+    raw_fields = cfg.get("fields") or cfg.get("field") or ["media_urls"]
+    fields = [raw_fields] if isinstance(raw_fields, str) else [str(f) for f in raw_fields if f]
+    target_field = str(cfg.get("target_field") or "url")
+    split_pattern = str(cfg.get("split_pattern") or "")
+    filter_pattern = str(cfg.get("filter_pattern") or "")
+    limit = int(resolve(cfg.get("limit") or 2000, rt))
+    filt = re.compile(filter_pattern, re.I) if filter_pattern else None
+    expanded: list[dict[str, Any]] = []
+    for item in rt.ctx.items or []:
+        if not isinstance(item, dict):
+            continue
+        for field in fields:
+            raw = item.get(field)
+            values: list[Any]
+            if isinstance(raw, list):
+                values = raw
+            elif isinstance(raw, str) and raw.strip():
+                values = [v for v in re.split(split_pattern, raw) if v.strip()] if split_pattern else [raw]
+            else:
+                continue
+            for value in values:
+                if not isinstance(value, str):
+                    continue
+                value = value.strip()
+                if not value or (filt and not filt.search(value)):
+                    continue
+                new_item = {k: item.get(k) for k in (cfg.get("keep_fields") or []) if k in item} if cfg.get("keep_fields") else dict(item)
+                if not cfg.get("keep_fields"):
+                    for f in fields:
+                        new_item.pop(f, None)
+                new_item[target_field] = value
+                expanded.append(new_item)
+                if limit > 0 and len(expanded) >= limit:
+                    break
+            if limit > 0 and len(expanded) >= limit:
+                break
+        if limit > 0 and len(expanded) >= limit:
+            break
+    rt.ctx.items = expanded
+    rt.ctx.state["items"] = expanded
+    rt.vars["last_items"] = expanded
+    if not expanded:
+        rt.ctx.emit("展开后没有条目", level="warn", node_id=n.get("id"))
+        return {"status": "empty", "message": "没有可展开的值", "output": {"count": 0}}
+    rt.ctx.emit(f"展开为 {len(expanded)} 条", node_id=n.get("id"))
+    return {"status": "success", "output": {"count": len(expanded), "sample": expanded[:3]}}
+
+
 @node("data.clean", "清洗规则", "数据", "去空格、正则替换、日期格式化、类型转换", outputs=["success"],
       icon="mdi:broom", color="#14b8a6")
 def n_data_clean(n: dict, rt: Runtime) -> dict:
@@ -1059,7 +1237,8 @@ def n_data_store(n: dict, rt: Runtime) -> dict:
         "password": {"type": "string", "title": "密码"},
         "share": {"type": "string", "title": "SMB 共享名"},
         "export": {"type": "string", "title": "NFS 导出路径", "placeholder": "/export/data"},
-        "remote_dir": {"type": "string", "title": "远端目录", "default": "/upload/{{date}}"},
+        "remote_dir": {"type": "string", "title": "远端目录模板", "default": "/upload/{{date}}", "placeholder": "可写 {{record.title}} 按记录分目录"},
+        "filename": {"type": "string", "title": "远端文件名模板（可选）", "placeholder": "{{record.title}}.mp4"},
         "path_field": {"type": "string", "title": "本地路径字段（留空自动识别）", "placeholder": "local_path"},
         "limit": {"type": "number", "title": "最多上传文件数", "default": 50},
         "delete_after": {"type": "boolean", "title": "上传后删除本地文件", "default": True},
@@ -1079,13 +1258,20 @@ def n_storage_upload(n: dict, rt: Runtime) -> dict:
     port = int(cfg.get("port") or (21 if protocol == "ftp" else 22))
     username = str(cfg.get("username") or "")
     password = str(cfg.get("password") or "")
-    remote_dir = str(resolve(cfg.get("remote_dir") or "/upload", rt) or "/upload")
-    remote_dir = remote_dir.replace("{{date}}", datetime.now().strftime("%Y-%m-%d"))
+    remote_tpl = str(cfg.get("remote_dir") or "/upload")
+    name_tpl = str(cfg.get("filename") or "")
     path_field = str(cfg.get("path_field") or "").strip()
     limit = int(cfg.get("limit") or 50)
     delete_after = bool(cfg.get("delete_after", True))
     share = str(cfg.get("share") or "").strip()
     export = str(cfg.get("export") or "").strip()
+
+    def resolve_remote_dir(item: dict) -> str:
+        rt.record = item
+        value = str(resolve(remote_tpl, rt) or "/upload")
+        value = value.replace("{{date}}", datetime.now().strftime("%Y-%m-%d"))
+        parts = [_safe_upload_name(part) for part in value.replace("\\", "/").strip("/").split("/") if part]
+        return "/" + "/".join(parts) if parts else "/"
 
     if not host:
         return {"status": "error", "message": "未配置存储主机 host"}
@@ -1130,7 +1316,7 @@ def n_storage_upload(n: dict, rt: Runtime) -> dict:
     def _dirs(p: str) -> list[str]:
         return [x for x in p.strip("/").split("/") if x]
 
-    def ftp_put(local: str, name: str) -> str:
+    def ftp_put(local: str, name: str, remote_dir: str) -> str:
         from ftplib import FTP, FTP_TLS, error_perm
 
         c = FTP_TLS() if cfg.get("tls") else FTP()
@@ -1153,7 +1339,7 @@ def n_storage_upload(n: dict, rt: Runtime) -> dict:
             c.close()
         return f"{remote_dir.rstrip('/')}/{name}"
 
-    def sftp_put(local: str, name: str) -> str:
+    def sftp_put(local: str, name: str, remote_dir: str) -> str:
         import paramiko
 
         ssh = paramiko.SSHClient()
@@ -1176,85 +1362,90 @@ def n_storage_upload(n: dict, rt: Runtime) -> dict:
         finally:
             ssh.close()
 
-    def smb_put(local: str, name: str) -> str:
+    smb_cache: dict[tuple[str, str, str], tuple[Any, Any, Any]] = {}
+
+    def _get_smb_tree():
         import uuid
 
         from smbprotocol.connection import Connection
+        from smbprotocol.session import Session
+        from smbprotocol.tree import TreeConnect
+
+        key = (host, share, username)
+        if key not in smb_cache:
+            conn = Connection(uuid.uuid4(), host, 445)
+            conn.connect()
+            sess = Session(conn, username=username or None, password=password or None)
+            sess.connect()
+            tree = TreeConnect(sess, f"\\\\{host}\\{share}")
+            tree.connect()
+            smb_cache[key] = (conn, sess, tree)
+        return smb_cache[key][2]
+
+    def _close_smb() -> None:
+        for conn, sess, tree in list(smb_cache.values()):
+            for obj, meth in ((tree, "disconnect"), (sess, "disconnect"), (conn, "disconnect")):
+                try:
+                    getattr(obj, meth)()
+                except Exception:
+                    pass
+        smb_cache.clear()
+
+    def smb_put(local: str, name: str, remote_dir: str) -> str:
         from smbprotocol.open import (
             CreateDisposition, CreateOptions, DirectoryAccessMask, FileAttributes,
             FilePipePrinterAccessMask, ImpersonationLevel, Open, ShareAccess,
         )
-        from smbprotocol.session import Session
-        from smbprotocol.tree import TreeConnect
 
-        conn = Connection(uuid.uuid4(), host, 445)
-        conn.connect()
-        sess = Session(conn, username=username or None, password=password or None)
-        sess.connect()
-        tree = TreeConnect(sess, rf"\\{host}\{share}")
-        tree.connect()
-        try:
-            rel = ""
-            for part in _dirs(remote_dir):
-                rel = f"{rel}\\{part}" if rel else part
-                try:
-                    h = Open(tree, rel)
-                    h.create(
-                        ImpersonationLevel.Impersonation,
-                        DirectoryAccessMask.FILE_LIST_DIRECTORY,
-                        FileAttributes.FILE_ATTRIBUTE_DIRECTORY,
-                        ShareAccess.FILE_SHARE_READ | ShareAccess.FILE_SHARE_WRITE | ShareAccess.FILE_SHARE_DELETE,
-                        CreateDisposition.FILE_OPEN,
-                        CreateOptions.FILE_DIRECTORY_FILE,
-                    )
-                    h.close()
-                except Exception:
-                    h = Open(tree, rel)
-                    h.create(
-                        ImpersonationLevel.Impersonation,
-                        DirectoryAccessMask.FILE_LIST_DIRECTORY | DirectoryAccessMask.FILE_ADD_FILE,
-                        FileAttributes.FILE_ATTRIBUTE_DIRECTORY,
-                        ShareAccess.FILE_SHARE_READ | ShareAccess.FILE_SHARE_WRITE | ShareAccess.FILE_SHARE_DELETE,
-                        CreateDisposition.FILE_OPEN_IF,
-                        CreateOptions.FILE_DIRECTORY_FILE,
-                    )
-                    h.close()
-            rel_file = f"{rel}\\{name}" if rel else name
-            with open(local, "rb") as fh:
-                data = fh.read()
-            h = Open(tree, rel_file)
-            h.create(
-                ImpersonationLevel.Impersonation,
-                FilePipePrinterAccessMask.FILE_WRITE_DATA | FilePipePrinterAccessMask.FILE_READ_ATTRIBUTES,
-                FileAttributes.FILE_ATTRIBUTE_NORMAL,
-                ShareAccess.FILE_SHARE_READ,
-                CreateDisposition.FILE_OVERWRITE_IF,
-                CreateOptions.FILE_NON_DIRECTORY_FILE,
-            )
-            offset = 0
-            while offset < len(data):
-                chunk = data[offset:offset + 65536]
-                h.write(chunk, offset=offset)
-                offset += len(chunk)
-            h.close()
-            return rf"\\{host}\{share}" + ("\\" + rel if rel else "") + "\\" + name
-        finally:
+        tree = _get_smb_tree()
+        rel = ""
+        for part in _dirs(remote_dir):
+            rel = f"{rel}\\{part}" if rel else part
             try:
-                tree.disconnect()
+                h = Open(tree, rel)
+                h.create(
+                    ImpersonationLevel.Impersonation,
+                    DirectoryAccessMask.FILE_LIST_DIRECTORY,
+                    FileAttributes.FILE_ATTRIBUTE_DIRECTORY,
+                    ShareAccess.FILE_SHARE_READ | ShareAccess.FILE_SHARE_WRITE | ShareAccess.FILE_SHARE_DELETE,
+                    CreateDisposition.FILE_OPEN,
+                    CreateOptions.FILE_DIRECTORY_FILE,
+                )
+                h.close()
             except Exception:
-                pass
-            try:
-                sess.disconnect()
-            except Exception:
-                pass
-            try:
-                conn.disconnect()
-            except Exception:
-                pass
+                h = Open(tree, rel)
+                h.create(
+                    ImpersonationLevel.Impersonation,
+                    DirectoryAccessMask.FILE_LIST_DIRECTORY | DirectoryAccessMask.FILE_ADD_FILE,
+                    FileAttributes.FILE_ATTRIBUTE_DIRECTORY,
+                    ShareAccess.FILE_SHARE_READ | ShareAccess.FILE_SHARE_WRITE | ShareAccess.FILE_SHARE_DELETE,
+                    CreateDisposition.FILE_OPEN_IF,
+                    CreateOptions.FILE_DIRECTORY_FILE,
+                )
+                h.close()
+        rel_file = f"{rel}\\{name}" if rel else name
+        with open(local, "rb") as fh:
+            data = fh.read()
+        h = Open(tree, rel_file)
+        h.create(
+            ImpersonationLevel.Impersonation,
+            FilePipePrinterAccessMask.FILE_WRITE_DATA | FilePipePrinterAccessMask.FILE_READ_ATTRIBUTES,
+            FileAttributes.FILE_ATTRIBUTE_NORMAL,
+            ShareAccess.FILE_SHARE_READ,
+            CreateDisposition.FILE_OVERWRITE_IF,
+            CreateOptions.FILE_NON_DIRECTORY_FILE,
+        )
+        offset = 0
+        while offset < len(data):
+            chunk = data[offset:offset + 65536]
+            h.write(chunk, offset=offset)
+            offset += len(chunk)
+        h.close()
+        return f"\\\\{host}\\{share}" + ("\\" + rel if rel else "") + "\\" + name
 
     nfs_mnt_holder: dict[str, str] = {}
 
-    def nfs_put(local: str, name: str) -> str:
+    def nfs_put(local: str, name: str, remote_dir: str) -> str:
         if not nfs_mnt_holder:
             mnt = tempfile.mkdtemp(prefix="nfs-")
             src = f"{host}:{export}"
@@ -1272,11 +1463,19 @@ def n_storage_upload(n: dict, rt: Runtime) -> dict:
         return {"status": "error", "message": f"不支持的协议 {protocol}"}
 
     ok, failed = 0, 0
+    last_dir = ""
     try:
         for item, field, local in jobs:
-            name = os.path.basename(local)
+            rt.record = item
+            item_dir = resolve_remote_dir(item)
+            last_dir = item_dir
+            if name_tpl:
+                name = str(resolve(name_tpl, rt) or os.path.basename(local))
+            else:
+                name = os.path.basename(local)
+            name = _safe_upload_name(name)
             try:
-                remote = put(local, name)
+                remote = put(local, name, item_dir)
                 ok += 1
                 item["uploaded"] = True
                 item[f"{field}_remote"] = remote
@@ -1298,10 +1497,11 @@ def n_storage_upload(n: dict, rt: Runtime) -> dict:
                 os.rmdir(nfs_mnt_holder["mnt"])
             except Exception:
                 pass
+        _close_smb()
 
     return {
         "status": "success" if ok else "error",
-        "output": {"uploaded": ok, "failed": failed, "protocol": protocol, "remote_dir": remote_dir},
+        "output": {"uploaded": ok, "failed": failed, "protocol": protocol, "remote_dir": last_dir},
         "message": f"上传 {ok} 个，失败 {failed} 个",
     }
 
@@ -1571,13 +1771,73 @@ def n_log(n: dict, rt: Runtime) -> dict:
 
 
 @node(
+    "util.save_text",
+    "保存文本文件",
+    "工具",
+    "把模板渲染后的文本写入本地 artifact 文件并记录路径，后续可上传到存储",
+    outputs=["success", "error"],
+    icon="mdi:file-document-edit-outline",
+    color="#64748b",
+    config_schema={
+        "content": {"type": "string", "title": "文本模板", "placeholder": "{{record.title}}\n{{record.content}}"},
+        "filename": {"type": "string", "title": "文件名模板", "default": "{{record.title}}.txt"},
+        "subdir": {"type": "string", "title": "保存子目录", "default": "text"},
+        "path_field": {"type": "string", "title": "写入路径字段", "default": "text_path"},
+        "max_chars": {"type": "number", "title": "最大字符数", "default": 1000000},
+    },
+)
+def n_save_text(n: dict, rt: Runtime) -> dict:
+    from ..config import settings
+
+    cfg = cfg_of(n)
+    content = resolve(str(cfg.get("content") or "{{record.content}}"), rt)
+    if not isinstance(content, str):
+        content = json.dumps(content, ensure_ascii=False, indent=2)
+    max_chars = int(resolve(cfg.get("max_chars") or 1000000, rt))
+    if max_chars > 0:
+        content = content[:max_chars]
+    if not content.strip():
+        return {"status": "error", "message": "文本内容为空"}
+    item = rt.record if isinstance(rt.record, dict) else {}
+    rt.record = item
+    filename = str(resolve(str(cfg.get("filename") or "{{record.title}}.txt"), rt) or "text.txt")
+    filename = _safe_upload_name(filename)
+    if not Path(filename).suffix:
+        filename += ".txt"
+    subdir = _safe_upload_name(str(cfg.get("subdir") or "text")).replace(" ", "_")
+    target_dir = settings.artifact_dir / subdir
+    target_dir.mkdir(parents=True, exist_ok=True)
+    dest = target_dir / filename
+    base, suffix = dest.stem, dest.suffix or ".txt"
+    idx = 1
+    while dest.exists():
+        dest = target_dir / f"{base}_{idx}{suffix}"
+        idx += 1
+    dest.write_text(content, encoding="utf-8")
+    field = str(cfg.get("path_field") or "text_path")
+    item[field] = str(dest)
+    item[f"{field}_size"] = len(content.encode("utf-8"))
+    rt.ctx.emit(f"已保存文本 {dest.name}（{len(content)} 字）", node_id=n.get("id"))
+    return {"status": "success", "output": {"path": str(dest), "chars": len(content)}}
+
+
+@node(
     "media.download",
     "下载媒体",
     "工具",
-    "把图片/视频/音频下载到本地 artifacts，路径回写到当前记录",
+    "把图片/视频/音频下载到本地 artifacts，路径回写到当前记录；自动识别 m3u8 用 ffmpeg 合并",
     outputs=["success", "error"],
     icon="mdi:download-network",
     color="#0ea5e9",
+    config_schema={
+        "url_field": {"type": "string", "title": "URL 字段", "default": "media_url"},
+        "subdir": {"type": "string", "title": "保存子目录", "default": "media"},
+        "filename": {"type": "string", "title": "文件名模板（可选）"},
+        "headers": {"type": "object", "title": "请求头"},
+        "limit": {"type": "number", "title": "最多下载数", "default": 20},
+        "hls_jobs": {"type": "number", "title": "HLS 分片并发数", "default": 4},
+        "concurrency": {"type": "number", "title": "普通文件并发下载数", "default": 1},
+    },
 )
 def n_media_download(n: dict, rt: Runtime) -> dict:
     """从当前记录里取 URL 下载，支持批量（对整个 items 生效）。
@@ -1598,6 +1858,8 @@ def n_media_download(n: dict, rt: Runtime) -> dict:
     subdir = str(cfg.get("subdir") or "media")
     limit = int(cfg.get("limit") or 20)
     name_tpl = cfg.get("filename")
+    headers = resolve(cfg.get("headers") or {}, rt) or {}
+    hls_jobs = int(cfg.get("hls_jobs") or 4)
 
     target_dir = settings.artifact_dir / subdir
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -1617,19 +1879,28 @@ def n_media_download(n: dict, rt: Runtime) -> dict:
     if not targets:
         return {"status": "error", "message": f"没有可下载的 URL（字段 {url_field}）"}
 
+    concurrency = max(1, min(int(cfg.get("concurrency") or 1), 16))
     saved, failed = 0, 0
+    plain: list[tuple[int, dict, str]] = []
+    hls_targets: list[tuple[int, dict, str]] = []
     for idx, (item, url) in enumerate(targets[:limit]):
+        if ".m3u8" in url.lower():
+            hls_targets.append((idx, item, url))
+        else:
+            plain.append((idx, item, url))
+
+    def _download_plain(idx: int, item: dict, url: str) -> tuple[bool, str, str]:
         path_part = unquote(urlparse(url).path)
         suffix = Path(path_part).suffix or ".bin"
         base = Path(path_part).stem[:60] or f"file_{idx}"
-        if name_tpl:
-            rt.record = item
-            name = resolve(str(name_tpl), rt) or base
-        else:
-            name = f"{base}_{idx}{suffix}"
-        dest = target_dir / name
         try:
-            res = rt.http.get(url)
+            if name_tpl:
+                rt.record = item
+                name = resolve(str(name_tpl), rt) or base
+            else:
+                name = f"{base}_{idx}{suffix}"
+            dest = target_dir / name
+            res = rt.http.get(url, headers=headers)
             if getattr(res, "error", ""):
                 raise ValueError(res.error)
             content = getattr(res, "content", b"")
@@ -1638,8 +1909,40 @@ def n_media_download(n: dict, rt: Runtime) -> dict:
             dest.write_bytes(content)
             item["local_path"] = str(dest)
             item["local_size"] = len(content)
+            return True, name, f"下载 {name}（{len(content)} 字节）"
+        except Exception as exc:
+            item["local_error"] = str(exc)[:200]
+            return False, base, f"下载失败 {url}: {exc}"
+
+    if concurrency > 1 and len(plain) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=concurrency) as pool:
+            results = list(pool.map(lambda t: _download_plain(*t), plain))
+    else:
+        results = [_download_plain(*t) for t in plain]
+    for ok, _name, msg in results:
+        if ok:
             saved += 1
-            rt.ctx.emit(f"下载 {name}（{len(content)} 字节）", node_id=n.get("id"))
+        else:
+            failed += 1
+            rt.ctx.emit(msg, level="warn", node_id=n.get("id"))
+    if saved:
+        rt.ctx.emit(f"普通文件下载完成：成功 {saved}，失败 {failed}", node_id=n.get("id"))
+    for idx, item, url in hls_targets:
+        path_part = unquote(urlparse(url).path)
+        base = Path(path_part).stem[:60] or f"file_{idx}"
+        try:
+            from .hls_dl import download as hls_download
+
+            rt.record = item
+            stem = str(resolve(str(name_tpl), rt) or base) if name_tpl else base
+            out_path, _title = hls_download(url, str(target_dir), name=stem, jobs=hls_jobs)
+            dest = Path(out_path)
+            item["local_path"] = str(dest)
+            item["local_size"] = dest.stat().st_size if dest.exists() else 0
+            saved += 1
+            rt.ctx.emit(f"下载视频 {dest.name}（{item['local_size']} 字节）", node_id=n.get("id"))
         except Exception as exc:
             failed += 1
             item["local_error"] = str(exc)[:200]

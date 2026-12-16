@@ -197,6 +197,39 @@ export const NODE_CATALOG: NodeSpec[] = [
     },
   },
   {
+    type: 'data.split', label: '拆分文本条目', category: '数据', color: '#14b8a6', icon: '✂',
+    description: '从参数/文本按正则提取多条记录（如批量 URL）', outputs: ['success', 'empty'],
+    configSchema: {
+      source: { type: 'string', title: '文本模板', placeholder: '{{params.urls}}' },
+      field: { type: 'string', title: '写入字段', default: 'url' },
+      pattern: { type: 'string', title: '匹配正则', default: 'https?://[^\\s,，;；]+' },
+      copy_to: { type: 'array', title: '复制到其它字段' },
+      limit: { type: 'number', title: '最多条数', default: 500 },
+    },
+  },
+  {
+    type: 'data.regex_list', label: '正则提取列表', category: '数据', color: '#14b8a6', icon: '🔣',
+    description: '从文本字段中提取所有匹配 URL 写入列表字段', outputs: ['success'],
+    configSchema: {
+      source_field: { type: 'string', title: '源字段', default: 'content_html' },
+      pattern: { type: 'string', title: '提取正则' },
+      target_field: { type: 'string', title: '写入字段', default: 'media_urls' },
+      limit: { type: 'number', title: '单条最多匹配数', default: 500 },
+    },
+  },
+  {
+    type: 'data.expand', label: '展开列表', category: '数据', color: '#14b8a6', icon: '⤢',
+    description: '把记录里的列表/多值字段展开为多条记录', outputs: ['success', 'empty'],
+    configSchema: {
+      fields: { type: 'array', title: '展开字段', default: ['media_urls'] },
+      target_field: { type: 'string', title: '写入字段', default: 'url' },
+      keep_fields: { type: 'array', title: '保留字段（可选）' },
+      split_pattern: { type: 'string', title: '字符串拆分正则（可选）' },
+      filter_pattern: { type: 'string', title: '值过滤正则（可选）' },
+      limit: { type: 'number', title: '最多展开条数', default: 2000 },
+    },
+  },
+  {
     type: 'data.clean', label: '清洗规则', category: '数据', color: '#14b8a6', icon: '🧹',
     description: '去空格、正则替换、日期格式化、类型转换', outputs: ['success'],
     configSchema: {
@@ -275,7 +308,8 @@ export const NODE_CATALOG: NodeSpec[] = [
       password: { type: 'string', title: '密码' },
       share: { type: 'string', title: 'SMB 共享名' },
       export: { type: 'string', title: 'NFS 导出路径' },
-      remote_dir: { type: 'string', title: '远端目录', default: '/upload/{{date}}' },
+      remote_dir: { type: 'string', title: '远端目录模板', default: '/upload/{{date}}' },
+      filename: { type: 'string', title: '远端文件名模板（可选）' },
       path_field: { type: 'string', title: '本地路径字段（留空自动）' },
       limit: { type: 'number', title: '最多上传数', default: 50 },
       delete_after: { type: 'boolean', title: '上传后删本地', default: true },
@@ -326,6 +360,17 @@ export const NODE_CATALOG: NodeSpec[] = [
     },
   },
   {
+    type: 'util.save_text', label: '保存文本文件', category: '工具', color: '#64748b', icon: '📄',
+    description: '把模板渲染文本写入本地文件并记录路径（后续可上传）', outputs: ['success', 'error'],
+    configSchema: {
+      content: { type: 'string', title: '文本模板' },
+      filename: { type: 'string', title: '文件名模板', default: '{{record.title}}.txt' },
+      subdir: { type: 'string', title: '保存子目录', default: 'text' },
+      path_field: { type: 'string', title: '写入路径字段', default: 'text_path' },
+      max_chars: { type: 'number', title: '最大字符数', default: 1000000 },
+    },
+  },
+  {
     type: 'util.log', label: '日志', category: '工具', color: '#64748b', icon: '📝',
     description: '输出调试日志', outputs: ['success'],
     configSchema: { message: { type: 'string', title: '内容' }, level: { type: 'string', title: '级别', enum: ['info', 'warn', 'error'], default: 'info' } },
@@ -335,6 +380,9 @@ export const NODE_CATALOG: NodeSpec[] = [
     description: '把图片/视频/音频下载到本地 artifacts', outputs: ['success', 'error'],
     configSchema: {
       url_field: { type: 'string', title: 'URL 字段名', default: 'media_url' },
+      headers: { type: 'object', title: '请求头' },
+      concurrency: { type: 'number', title: '普通文件并发下载数', default: 1 },
+      hls_jobs: { type: 'number', title: 'HLS 分片并发数', default: 4 },
       subdir: { type: 'string', title: '子目录', default: 'media' },
       filename: { type: 'string', title: '文件名模板（可选）' },
       limit: { type: 'number', title: '单次上限', default: 20 },
