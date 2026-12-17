@@ -1840,6 +1840,38 @@ def n_save_text(n: dict, rt: Runtime) -> dict:
     return {"status": "success", "output": {"saved": saved, "skipped": skipped, "path": last_path}}
 
 
+def _decrypt_media_bytes(data: bytes, cfg: dict) -> bytes:
+    """可选媒体解密：AES-CBC（key/iv 支持明文、hex:、base64: 前缀），默认 PKCS7 去填充。"""
+    import base64
+
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    def _mat(value) -> bytes:
+        s = str(value or "")
+        if s.startswith("hex:"):
+            return bytes.fromhex(s[4:])
+        if s.startswith("base64:"):
+            return base64.b64decode(s[7:])
+        return s.encode("utf-8")
+
+    key = _mat(cfg.get("key"))
+    iv = _mat(cfg.get("iv"))
+    mode = str(cfg.get("mode") or "aes-cbc").lower()
+    if not key:
+        return data
+    if mode in ("aes-cbc", "aes-128-cbc", "aes-192-cbc", "aes-256-cbc"):
+        if not iv:
+            raise ValueError("AES 解密缺少 iv")
+        dec = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
+        out = dec.update(data) + dec.finalize()
+        if cfg.get("unpad", True) and out:
+            pad = out[-1]
+            if 1 <= pad <= 16 and out[-pad:] == bytes([pad]) * pad:
+                out = out[:-pad]
+        return out
+    raise ValueError(f"不支持的媒体解密模式: {mode}")
+
+
 @node(
     "media.download",
     "下载媒体",
@@ -1856,6 +1888,7 @@ def n_save_text(n: dict, rt: Runtime) -> dict:
         "limit": {"type": "number", "title": "最多下载数", "default": 20},
         "hls_jobs": {"type": "number", "title": "HLS 分片并发数", "default": 4},
         "concurrency": {"type": "number", "title": "普通文件并发下载数", "default": 1},
+        "decrypt": {"type": "object", "title": "AES 解密配置（key/iv/mode）"},
     },
 )
 def n_media_download(n: dict, rt: Runtime) -> dict:
@@ -1925,6 +1958,9 @@ def n_media_download(n: dict, rt: Runtime) -> dict:
             content = getattr(res, "content", b"")
             if not content:
                 raise ValueError("响应为空")
+            decrypt_cfg = cfg.get("decrypt") or {}
+            if isinstance(decrypt_cfg, dict) and decrypt_cfg.get("key"):
+                content = _decrypt_media_bytes(content, decrypt_cfg)
             dest.write_bytes(content)
             item["local_path"] = str(dest)
             item["local_size"] = len(content)

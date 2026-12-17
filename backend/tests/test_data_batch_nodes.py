@@ -63,6 +63,18 @@ class DataBatchNodeTests(unittest.TestCase):
                 self.assertTrue(Path(rt.ctx.items[2]['text_path']).exists())
                 self.assertNotIn('text_path', rt.ctx.items[1])
 
+    def test_media_aes_cbc_decrypt(self):
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        from app.engine.nodes import _decrypt_media_bytes
+
+        plain = b'hello image bytes'
+        pad = 16 - (len(plain) % 16)
+        padded = plain + bytes([pad]) * pad
+        enc = Cipher(algorithms.AES(b'0123456789abcdef'), modes.CBC(b'abcdef0123456789')).encryptor()
+        cipher = enc.update(padded) + enc.finalize()
+        out = _decrypt_media_bytes(cipher, {'key': '0123456789abcdef', 'iv': 'abcdef0123456789'})
+        self.assertEqual(out, plain)
+
 
 if __name__ == '__main__':
     unittest.main()
