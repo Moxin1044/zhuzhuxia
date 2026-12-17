@@ -42,6 +42,27 @@ class DataBatchNodeTests(unittest.TestCase):
         self.assertEqual(result['status'], 'empty')
         self.assertEqual(rt.ctx.items, [])
 
+    def test_save_text_batch_writes_each_record(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from app.config import settings
+        from app.engine.nodes import n_save_text
+
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(settings, 'artifact_dir', Path(td)):
+                rt = runtime([{'id': 1, 'title': 'a', 'content': 'hello'},
+                              {'id': 2, 'title': 'b', 'content': ''},
+                              {'id': 3, 'title': 'c', 'content': 'world'}])
+                result = n_save_text({'id': 'save', 'config': {
+                    'content': '{{record.content}}', 'filename': '{{record.id}}.txt', 'subdir': 't'}}, rt)
+                self.assertEqual(result['status'], 'success')
+                self.assertEqual(result['output']['saved'], 2)
+                self.assertEqual(result['output']['skipped'], 1)
+                self.assertTrue(Path(rt.ctx.items[0]['text_path']).exists())
+                self.assertTrue(Path(rt.ctx.items[2]['text_path']).exists())
+                self.assertNotIn('text_path', rt.ctx.items[1])
+
 
 if __name__ == '__main__':
     unittest.main()

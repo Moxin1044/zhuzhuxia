@@ -1790,35 +1790,54 @@ def n_save_text(n: dict, rt: Runtime) -> dict:
     from ..config import settings
 
     cfg = cfg_of(n)
-    content = resolve(str(cfg.get("content") or "{{record.content}}"), rt)
-    if not isinstance(content, str):
-        content = json.dumps(content, ensure_ascii=False, indent=2)
     max_chars = int(resolve(cfg.get("max_chars") or 1000000, rt))
-    if max_chars > 0:
-        content = content[:max_chars]
-    if not content.strip():
-        return {"status": "error", "message": "文本内容为空"}
-    item = rt.record if isinstance(rt.record, dict) else {}
-    rt.record = item
-    filename = str(resolve(str(cfg.get("filename") or "{{record.title}}.txt"), rt) or "text.txt")
-    filename = _safe_upload_name(filename)
-    if not Path(filename).suffix:
-        filename += ".txt"
+    filename_tpl = str(cfg.get("filename") or "{{record.title}}.txt")
+    content_tpl = str(cfg.get("content") or "{{record.content}}")
     subdir = _safe_upload_name(str(cfg.get("subdir") or "text")).replace(" ", "_")
     target_dir = settings.artifact_dir / subdir
     target_dir.mkdir(parents=True, exist_ok=True)
-    dest = target_dir / filename
-    base, suffix = dest.stem, dest.suffix or ".txt"
-    idx = 1
-    while dest.exists():
-        dest = target_dir / f"{base}_{idx}{suffix}"
-        idx += 1
-    dest.write_text(content, encoding="utf-8")
     field = str(cfg.get("path_field") or "text_path")
-    item[field] = str(dest)
-    item[f"{field}_size"] = len(content.encode("utf-8"))
-    rt.ctx.emit(f"已保存文本 {dest.name}（{len(content)} 字）", node_id=n.get("id"))
-    return {"status": "success", "output": {"path": str(dest), "chars": len(content)}}
+
+    items = [it for it in (rt.ctx.items or []) if isinstance(it, dict)]
+    if not items:
+        items = [rt.record if isinstance(rt.record, dict) else {}]
+        rt.record = items[0]
+    saved, skipped = 0, 0
+    last_path = ""
+    for item in items:
+        rt.record = item
+        content = resolve(content_tpl, rt)
+        if not isinstance(content, str):
+            content = json.dumps(content, ensure_ascii=False, indent=2)
+        if max_chars > 0:
+            content = content[:max_chars]
+        if not content.strip():
+            skipped += 1
+            continue
+        raw_name = resolve(filename_tpl, rt)
+        filename = _safe_upload_name(str(raw_name or "text.txt"))
+        if not Path(filename).suffix:
+            filename += ".txt"
+        dest = target_dir / filename
+        base, suffix = dest.stem, dest.suffix or ".txt"
+        idx = 1
+        while dest.exists():
+            dest = target_dir / f"{base}_{idx}{suffix}"
+            idx += 1
+        dest.write_text(content, encoding="utf-8")
+        item[field] = str(dest)
+        item[f"{field}_size"] = len(content.encode("utf-8"))
+        last_path = str(dest)
+        saved += 1
+    if items:
+        rt.record = items[0]
+    if not saved:
+        return {"status": "error", "message": "文本内容为空"}
+    if saved == 1:
+        rt.ctx.emit(f"已保存文本 {Path(last_path).name}（{items[0].get(f'{field}_size', 0)} 字）", node_id=n.get("id"))
+    else:
+        rt.ctx.emit(f"已保存文本 {saved} 个（跳过 {skipped}）", node_id=n.get("id"))
+    return {"status": "success", "output": {"saved": saved, "skipped": skipped, "path": last_path}}
 
 
 @node(
