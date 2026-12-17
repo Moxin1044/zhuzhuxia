@@ -1271,6 +1271,22 @@ def n_storage_upload(n: dict, rt: Runtime) -> dict:
         value = str(resolve(remote_tpl, rt) or "/upload")
         value = value.replace("{{date}}", datetime.now().strftime("%Y-%m-%d"))
         parts = [_safe_upload_name(part) for part in value.replace("\\", "/").strip("/").split("/") if part]
+        # SMB 服务对路径字节长度有限制（长中文标题会报 STATUS_OBJECT_NAME_INVALID），
+        # 对 SMB 远端目录整体按 UTF-8 字节数截断最后一段，保留可上传性。
+        max_bytes = int(cfg.get("max_path_bytes") or (190 if protocol == "smb" else 0))
+        if max_bytes > 0:
+            def _join_len(ps: list[str]) -> int:
+                return len("/".join(ps).encode("utf-8"))
+
+            while parts and _join_len(parts) > max_bytes:
+                last = parts[-1]
+                while last and _join_len(parts[:-1] + [last]) > max_bytes:
+                    last = last[:-1]
+                last = last.strip(" .")
+                if last:
+                    parts[-1] = last
+                else:
+                    parts.pop()
         return "/" + "/".join(parts) if parts else "/"
 
     if not host:
